@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoiceClone Studio — Local Open-Source GPU Voice Cloning</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+            <line x1="12" x2="12" y1="19" y2="22"/>
+          </svg>
+        </div>
+        <div>
+          <h1>VoiceClone Studio</h1>
+          <p class="subtitle">Open-source zero-shot voice cloning powered by Qwen3-TTS &amp; PyTorch CUDA</p>
+        </div>
+      </div>
+
+      <div class="gpu-bar" id="gpuBar">
+        <div class="gpu-status-dot" id="gpuDot"></div>
+        <div class="gpu-info">
+          <div class="gpu-title">
+            <span id="gpuName">Checking GPU...</span>
+            <span class="badge" id="modelBadge">Standby</span>
+          </div>
+          <div class="gpu-vram-row">
+            <div class="vram-track">
+              <div class="vram-fill" id="vramFill" style="width: 0%"></div>
+            </div>
+            <span class="vram-text" id="vramText">-- / -- GB VRAM</span>
+          </div>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="loadModelBtn" type="button">Load Model</button>
+      </div>
+    </header>
+
+    <div class="toast-area" id="toastArea" aria-live="polite"></div>
+
+    <main class="workspace-grid">
+      <!-- Left Column: Voice Sample & Profiles -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>1. Your Voice Sample</h2>
+          <span class="hint-pill">5–15 sec clean speech</span>
+        </div>
+
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="record" type="button" role="tab" aria-selected="true">Record Mic</button>
+          <button class="tab" data-tab="upload" type="button" role="tab" aria-selected="false">Upload Audio</button>
+        </div>
+
+        <!-- Record Mic Tab -->
+        <div class="tab-panel active" id="tab-record">
+          <div class="script-card">
+            <div class="script-card-head">
+              <label class="checkbox-row">
+                <input type="checkbox" id="useScriptCheck" checked />
+                <span>Read suggested prompt (best cloning accuracy)</span>
+              </label>
+              <button class="btn-link" id="nextScriptBtn" type="button">New prompt</button>
+            </div>
+            <p class="script-text" id="scriptText"></p>
+          </div>
+
+          <div class="recorder-box">
+            <canvas id="micCanvas" width="480" height="86"></canvas>
+            <div class="recorder-controls">
+              <button class="btn btn-record" id="recordBtn" type="button">
+                <span class="rec-dot"></span>
+                <span id="recordBtnLabel">Start Recording</span>
+              </button>
+              <span class="timer" id="recTimer">00:00</span>
+            </div>
+            <div class="preview-box hidden" id="recPreviewBox">
+              <audio id="recPreviewAudio" controls></audio>
+            </div>
+          </div>
+
+          <div class="form-stack">
+            <label class="field">
+              <span>Voice Profile Name</span>
+              <input type="text" id="recVoiceName" placeholder="e.g., My Voice" value="My Voice" maxlength="48" />
+            </label>
+            <label class="field">
+              <span>Spoken Transcript <small>(optional — leave empty for transcript-free mode)</small></span>
+              <textarea id="recTranscript" rows="2" placeholder="What you said in the recording..."></textarea>
+            </label>
+            <button class="btn btn-primary" id="saveRecBtn" type="button" disabled>Save Voice Sample</button>
+          </div>
+        </div>
+
+        <!-- Upload Tab -->
+        <div class="tab-panel" id="tab-upload">
+          <label class="dropzone" id="dropzone">
+            <input type="file" id="fileInput" accept=".wav,.mp3,.m4a,.ogg,.flac,.webm,audio/*" hidden />
+            <div class="dropzone-icon">🎵</div>
+            <p class="dropzone-title">Drop your voice sample here, or <span>browse</span></p>
+            <p class="dropzone-sub">Supports WAV, MP3, M4A, OGG, FLAC, WebM (clear single speaker, 3–30s)</p>
+          </label>
+
+          <div class="preview-box hidden" id="uploadPreviewBox">
+            <div class="file-meta" id="uploadFileMeta"></div>
+            <audio id="uploadPreviewAudio" controls></audio>
+          </div>
+
+          <div class="form-stack">
+            <label class="field">
+              <span>Voice Profile Name</span>
+              <input type="text" id="uploadVoiceName" placeholder="e.g., Studio Sample" maxlength="48" />
+            </label>
+            <label class="field">
+              <span>Exact Transcript <small>(optional — improves similarity when provided)</small></span>
+              <textarea id="uploadTranscript" rows="2" placeholder="Type the exact words spoken in the audio file..."></textarea>
+            </label>
+            <button class="btn btn-primary" id="saveUploadBtn" type="button" disabled>Save Uploaded Voice</button>
+          </div>
+        </div>
+
+        <!-- Saved Voice Profiles -->
+        <div class="voices-section">
+          <div class="section-subhead">
+            <h3>Saved Voice Profiles</h3>
+            <span id="voiceCount">0 voices</span>
+          </div>
+          <div class="voice-list" id="voiceList">
+            <div class="empty-state">No voice samples yet. Record or upload one above.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Text-to-Speech Synthesis -->
+      <section class="panel">
+        <div class="panel-header">
+          <h2>2. Generate Speech in Your Voice</h2>
+          <span class="hint-pill" id="activeVoicePill">No voice selected</span>
+        </div>
+
+        <div class="form-stack">
+          <div class="text-header-row">
+            <span>Text to Speak</span>
+            <div class="quick-prompts">
+              <button class="chip" data-sample="Hello! This is my cloned voice running completely offline on my own NVIDIA GPU. Pretty cool, right?" type="button">Greeting</button>
+              <button class="chip" data-sample="Welcome back to the channel. Today we are testing an open-source neural voice model running locally with zero cloud APIs." type="button">Narration</button>
+              <button class="chip" data-sample="The quick brown fox jumps over the lazy dog while clear acoustic resonance fills the studio." type="button">Articulation</button>
+            </div>
+          </div>
+
+          <textarea id="ttsText" rows="5" placeholder="Type or paste what you want your cloned voice to say..."></textarea>
+
+          <div class="text-footer-row">
+            <span class="char-count" id="charCount">0 characters</span>
+            <button class="btn-link" id="clearTextBtn" type="button">Clear</button>
+          </div>
+
+          <div class="controls-grid">
+            <label class="field">
+              <span>Language</span>
+              <select id="languageSelect">
+                <option value="English" selected>English</option>
+                <option value="Auto">Auto Detect</option>
+                <option value="Chinese">Chinese</option>
+                <option value="Japanese">Japanese</option>
+                <option value="Korean">Korean</option>
+                <option value="German">German</option>
+                <option value="French">French</option>
+                <option value="Spanish">Spanish</option>
+                <option value="Portuguese">Portuguese</option>
+                <option value="Italian">Italian</option>
+                <option value="Russian">Russian</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Cloning Mode</span>
+              <select id="modeSelect">
+                <option value="auto" selected>Auto (ICL if transcript exists)</option>
+                <option value="icl">High Fidelity ICL (needs transcript)</option>
+                <option value="xvector">Fast Speaker Vector (no transcript)</option>
+              </select>
+            </label>
+          </div>
+
+          <button class="btn btn-accent btn-lg" id="generateBtn" type="button">
+            <span class="btn-spinner hidden" id="genSpinner"></span>
+            <span id="generateBtnText">Generate Voice on GPU</span>
+          </button>
+        </div>
+
+        <!-- Latest Output -->
+        <div class="latest-output hidden" id="latestOutputCard">
+          <div class="latest-head">
+            <div>
+              <h3>Generated Audio</h3>
+              <p class="gen-metrics" id="latestMetrics"></p>
+            </div>
+            <a class="btn btn-secondary btn-sm" id="latestDownloadBtn" download>Download WAV</a>
+          </div>
+          <audio id="latestAudio" controls></audio>
+        </div>
+
+        <!-- Generation History -->
+        <div class="history-section">
+          <div class="section-subhead">
+            <h3>Recent Generations</h3>
+            <span id="outputCount">0 clips</span>
+          </div>
+          <div class="output-list" id="outputList">
+            <div class="empty-state">Generated speech clips will appear here.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
